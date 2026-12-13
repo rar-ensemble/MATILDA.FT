@@ -338,6 +338,10 @@ int Box::known_phase(std::string phase, std::string& name) {
 // Populates a double vector with a biased field. This is meant
 // to be called from a wrapper function that deals with the need
 // for w being complex or float precision
+//
+// Sign convention (set by the "G" phase): for Ao > 0, the minority
+// domains (gyroid networks, cylinders, spheres) sit at the MAXIMA of w.
+// Lamellae are symmetric, so the sign of Ao only shifts the phase there.
 void Box::make_bias_field(
     double *w,                  // [M] field to be populated
     const double Ao,            // Prefactor for the field
@@ -371,7 +375,7 @@ void Box::make_bias_field(
         else if ( phase == "S" ) {
 
             // Unit cell size
-            float a0 = dx[0] / float(n_periods);
+            float a0 = L[0] / float(n_periods);
             
             float sr[3], dr[3], mdr2;
 
@@ -387,18 +391,18 @@ void Box::make_bias_field(
                         sr[2] = iz * a0;
 
                         // Distance from particle to current position
-                        mdr2 = pbc_dr2(r, sr, dr);
+                        mdr2 = pbc_dr2(dr, r, sr);
 
                         float stdDev = 2.0;
                         float variance = stdDev * stdDev;
                         float expArg = -mdr2 / 2.0 / variance;
 
                         // Gaussian potential with std dev of 2 hard-coded for now
-                        w[ind] += -Ao * exp( expArg ); 
+                        w[ind] += Ao * exp( expArg );
 
-                        // fr[ind * Dim + 0] += -Ao * exp( expArg ) / variance * dr[0];
-                        // fr[ind * Dim + 1] += -Ao * exp( expArg ) / variance * dr[1];
-                        // fr[ind * Dim + 2] += -Ao * exp( expArg ) / variance * dr[2];
+                        // fr[ind * Dim + 0] += Ao * exp( expArg ) / variance * dr[0];
+                        // fr[ind * Dim + 1] += Ao * exp( expArg ) / variance * dr[1];
+                        // fr[ind * Dim + 2] += Ao * exp( expArg ) / variance * dr[2];
 
 
 
@@ -409,17 +413,17 @@ void Box::make_bias_field(
                         sr[1] = iy * a0 + 0.5 * a0;
                         sr[2] = iz * a0 + 0.5 * a0;
 
-                        // Distance from particle to current position		
-                        mdr2 = pbc_dr2(r, sr, dr);
+                        // Distance from particle to current position
+                        mdr2 = pbc_dr2(dr, r, sr);
 
                         // Gaussian potential with std dev of 2 hard-coded for now
                         expArg = -mdr2 / 2.0 / variance;
 
-                        w[ind] += -Ao * exp( expArg ); 
+                        w[ind] += Ao * exp( expArg );
 
-                        // fr[ind * Dim + 0] += -Ao * exp( expArg ) / variance * dr[0];
-                        // fr[ind * Dim + 1] += -Ao * exp( expArg ) / variance * dr[1];
-                        // fr[ind * Dim + 2] += -Ao * exp( expArg ) / variance * dr[2];
+                        // fr[ind * Dim + 0] += Ao * exp( expArg ) / variance * dr[0];
+                        // fr[ind * Dim + 1] += Ao * exp( expArg ) / variance * dr[1];
+                        // fr[ind * Dim + 2] += Ao * exp( expArg ) / variance * dr[2];
 
                     }            
                 }            
@@ -427,10 +431,17 @@ void Box::make_bias_field(
         }// if phase == 1
 
         // CYL phase
-        // Assumes the same number of periods in both directions of the 
-        // hexagonal plane of the cylinders. 
+        // Assumes a rectangular cell of a x sqrt(3)*a in the plane normal
+        // to the cylinders, with the same number of periods in both
+        // in-plane directions.
         // dir is interpretted as the direction of the cylinders
         // For 2D, this should be set to 2
+        //
+        // Uses the three first-shell reciprocal vectors of the hex lattice:
+        //   (k1, k2), (k1, -k2), (0, 2 k2),  k1 = 2pi/a, k2 = 2pi/(sqrt(3) a)
+        // w = Ao/3 [ 2 cos(k1 x) cos(k2 y) + cos(2 k2 y) ]
+        // Max of +Ao on the cylinder axes, min of -Ao/2 on the honeycomb
+        // interstitials.
         else if (phase == "H") {
             float dim1_arg, dim2_arg;
             int dim1 = 0, dim2 = 1;
@@ -440,16 +451,28 @@ void Box::make_bias_field(
             else if (dir == dim2)
                 dim2 = 2;
 
+            // dim2 must be the long (sqrt(3) a) side of the cell
+            if (L[dim1] > L[dim2]) {
+                int tmp = dim1;
+                dim1 = dim2;
+                dim2 = tmp;
+            }
+
             dim1_arg = 2.0f * PI * float(n_periods) / L[dim1];
             dim2_arg = 2.0f * PI * float(n_periods) / L[dim2];
 
-            w[ind] = Ao * cos(dim1_arg * r[dim1]) * cos(dim2_arg * r[dim2]);
+            float c1 = cos(dim1_arg * r[dim1]);
+            float c2 = cos(dim2_arg * r[dim2]);
+
+            w[ind] = Ao / 3.0f * (2.0f * c1 * c2 + cos(2.0f * dim2_arg * r[dim2]));
 
             // if (Dim == 3)
             //     fr[ind * Dim + dir] = 0.0f;
 
-            // fr[ind * Dim + dim1] = Ao * dim1_arg * sin(dim1_arg * r[dim1]) * cos(dim2_arg * r[dim2]);
-            // fr[ind * Dim + dim2] = Ao * dim2_arg * sin(dim2_arg * r[dim2]) * cos(dim1_arg * r[dim1]);
+            // fr = -grad(w)
+            // fr[ind * Dim + dim1] = 2.0f * Ao / 3.0f * dim1_arg * sin(dim1_arg * r[dim1]) * c2;
+            // fr[ind * Dim + dim2] = 2.0f * Ao / 3.0f * dim2_arg *
+            //     (c1 * sin(dim2_arg * r[dim2]) + sin(2.0f * dim2_arg * r[dim2]));
 
         }
 
