@@ -250,10 +250,14 @@ void FTS_Box::finishInitialization() {
         Molecs[i]->calcDensity();
         
         if ( Molecs[i]->molec_type != "HParticle" ) {
-            outline += "Q[" + std::to_string(i) + "] ";
-
+            
             if ( Molecs[i]->activity > 0.0 ) {
+                outline += "zVQ[" + std::to_string(i) + "] ";
+
                 outline += "nsites[" + std::to_string(i) + "] ";
+            }
+            else {
+                outline += "-n*log(Q[" + std::to_string(i) + "]) ";
             }
         }
 
