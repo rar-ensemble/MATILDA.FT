@@ -60,12 +60,17 @@ LinearMolec::LinearMolec(std::istringstream& iss, FTS_Box* p_box) : FTS_Molec(is
 
                 // initializes Gaussian smear in k-space
                 mybox->initSmearGaussian(smearFunc, 1.0, smearLength);
-                mybox->writeTComplexGridData("smearGaussian.dat", smearFunc);
+                // mybox->writeTComplexGridData("smearGaussian.dat", smearFunc);
                 
                 // Send smear to the device
                 d_smearFunc = smearFunc;
             }
-        }
+            else {
+                die("invalid smearing function passed to linear molecule");
+            }
+        } // s1 == "smear"
+
+
     }
 
     // Copy block lengths to device
@@ -132,7 +137,7 @@ LinearMolec::LinearMolec(std::istringstream& iss, FTS_Box* p_box) : FTS_Molec(is
     q_qdag.resize(mybox->M);
     temp.resize(mybox->M);
     thrust::fill(norm.begin(), norm.end(), 1.0/double(mybox->M));
-}
+}// LinearMolec() constructor
 
 struct NegExponential {
     __host__ __device__
@@ -355,14 +360,6 @@ void LinearMolec::calcDensity() {
     
     if ( activity > 0.0 ) {
         nSites = activity * mybox->V * Q.real() * Ntot;
-
-        // thrust::complex<double> ntemp;
-        // ntemp = thrust::reduce(d_cDensity.begin(), d_cDensity.end(), thrust::complex<double>(0.0),
-        //                         thrust::plus<thrust::complex<double>>()) * mybox->gvol;
-        
-        // std::cout << "nmolecs: " << nmolecs << " ntmp: " << ntemp << std::endl;
-            // this->Q = thrust::reduce(d_q.begin()+(Ntot-1)*mybox->M, d_q.begin()+Ntot*mybox->M, thrust::complex<double>(0.0), 
-            //             thrust::plus<thrust::complex<double>>()) * mybox->gvol / mybox->V;
     }
 
     // Finally, accumulate density onto the relevant species field
@@ -374,70 +371,6 @@ void LinearMolec::calcDensity() {
 
 }
 
-
-// Computes the contribution to the Hamiltonian 
-// for this molecule style. 
-std::complex<double> LinearMolec::calcHTerm() {
-    std::complex<double> ht = 0.0;
-
-    if ( nmolecs > 0.0 ) {
-        ht = (std::complex<double>)( -nmolecs * log( Q ) );
-    }
-    else if ( activity > 0.0 ) {
-        ht = (std::complex<double>)( -activity*mybox->V*Q );
-    }
-    else {
-        die("Invalid conditions to calcHTerm()");
-    }
-
-    return ht;
-}
-
-void LinearMolec::modifyMolecule(std::istringstream& iss) {
-
-    std::string property, how2Mod;
-    iss >> property;
-    
-    if ( property == "activity" ) {
-        iss >> how2Mod;
-
-        double change;
-        iss >> change;
-
-        std::cout << "activity changed from " << activity ;
-
-        modifyMolecParam(activity, how2Mod, change);
-        
-        // if (how2Mod == "scale" ) {
-        //     activity *= change;
-        // }
-
-        // else if ( how2Mod == "delta" ) {
-        //     activity += change;
-        // }
-
-        // else if ( how2Mod == "value" ) {
-        //     activity = change;
-        // }
-
-        std::cout << " to " << activity << std::endl;
-    }
-
-    // Changes here require re-calculating nmolecs
-    else if ( property == "phi" ) {
-        die("changes in FTS:molec:phi not yet supported");
-    }
-
-    // Changes here require re-calculating nmolecs
-    else if ( property == "nmolecs" ) {
-        die("changes in FTS:molec:nmolecs not yet supported");
-    }
-
-    else {
-        std::string lastWords = property + " is not a valid property to change in FTS:molecule";
-        die(lastWords.c_str());
-    }
-}
 
 
 // Once smearing is implemented, smear functions need to 

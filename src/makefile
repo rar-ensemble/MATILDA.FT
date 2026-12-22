@@ -3,7 +3,8 @@
 #
 ####################################################
 # Modify the line below to point to the CUDA library
-CUDA_LOC = /usr/local/cuda
+#CUDA_LOC ?= /usr/local/cuda
+CUDA_LOC = /usr
 
 
 
@@ -13,7 +14,11 @@ CC = ${CUDA_LOC}/bin/nvcc
 # GIT_DIRECTORY := $(shell git rev-parse --show-toplevel)
 
 
-CFLAGS = -std=c++17 -arch=sm_86 -rdc=true -O3 -I${CUDA_LOC}/include -Wno-deprecated-gpu-targets
+# Lebedev quadrature rules for integration over the unit sphere (3D orientations)
+LEBEDEV_LOC = ../include/lebedev
+vpath %.cpp ${LEBEDEV_LOC}
+
+CFLAGS = -std=c++17 -arch=sm_86 --extended-lambda -rdc=true -O3 -I${CUDA_LOC}/include -I${LEBEDEV_LOC} -Wno-deprecated-gpu-targets
 # CFLAGS = -std=c++14 -arch=sm_70 -rdc=true -O3 -I${CUDA_LOC}/include -Wno-deprecated-gpu-targets
 CPPFLAGS = --expt-relaxed-constexpr
 
@@ -25,9 +30,10 @@ LIBS = -lm -lcudart -lcufft -L${CUDA_LOC}/lib
 SRCS = 	Box.cu main.cu die.cu random.cu device_utils.cu \
 	FTS_Box.cu fts_species.cu fts_potential.cu fts_potential_helfand.cu fts_potential_flory.cu \
 	fts_molecule.cu fts_molecule_linear.cu fts_updateSchemes.cu fts_potential_edwards.cu \
-	fts_potential_incompress.cu fts_moleculeHParticle.cu fts_potentialParticle.cu \
-	fts_make_CLnoise.cu fts_potential_charges.cu \
-	FTS_BoxFindSpinodal.cu \
+	fts_potential_incompress.cu fts_moleculeHParticle.cu fts_potential_particle.cu \
+	fts_make_CLnoise.cu fts_potential_charges.cu fts_molecule_lc.cu \
+	fts_molecule_wall.cu fts_potential_maiersaupe.cu fts_potential_wall.cu \
+	FTS_BoxFindSpinodal.cu fts_potential_tensor_wall.cu \
 	PS_Box.cu PS_Box_initialization.cu PS_Box_gsdUtils.cu PS_Box_moleculeMakers.cu \
 	ps_species.cu ps_grid_utils.cu ps_groups.cu \
 	ps_integrator.cu ps_integratorGJF.cu ps_integratorEM.cu ps_integratorVV.cu \
@@ -60,7 +66,7 @@ SRCS = 	Box.cu main.cu die.cu random.cu device_utils.cu \
 
 
 SRCS_C = gsd.c
-#SRCS_CPP = tensor_potential_MaierSaupe_eigenvalue.cpp
+SRCS_CPP = sphere_lebedev_rule.cpp
 
 OBJFOLDER := objects
 OBJS_MAKE  	  = $(addprefix $(OBJFOLDER)/, ${OBJS})

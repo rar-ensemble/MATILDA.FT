@@ -8,7 +8,11 @@
 #include "fts_potential_edwards.h"
 #include "fts_potential_charges.h"
 #include "fts_potential_flory.h"
-#include "fts_potentialParticle.h"
+#include "fts_potential_particle.h"
+#include "fts_potential_wall.h"
+#include "fts_potential_maiersaupe.h"
+#include "fts_potential_tensor_wall.h"
+
 #include "include_libs.h"
 #include <istream>
 void die(const char*);
@@ -49,10 +53,22 @@ FTS_Potential* FTS_PotentialFactory(std::istringstream &iss, FTS_Box* box) {
     }
 
 
+    else if ( s1 == "maiersaupe" || s1 == "MaierSaupe" || s1 == "maier-saupe" ) {
+        return new PotentialMaierSaupe(iss, box);
+    }
+
     else if ( s1 == "particle" || s1 == "Particle" ) {
         return new PotentialParticle(iss, box);
     }
+
+    else if ( s1 == "wall" || s1 == "Wall" ) {
+        return new PotentialWall(iss, box);
+    }
 	
+    else if ( s1 == "twall" || s1 == "TWall" || s1 == "tensor_wall" ) {
+        return new PotentialTWall(iss, box);
+    }
+
 	else {
         std::string s2 = s1 + " is not a valid FTS_Potential"; 
         die(s2.c_str());

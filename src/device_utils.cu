@@ -7,6 +7,219 @@
 #include <cufft.h>
 #include <cufftXt.h>
 #include "constants.h"
+__device__ void d_unstack(int, int*, const int*, const int ) ;
+
+// exp_M_doubledot_S computes the function 
+// f(r) = exp( -M(r):S(u_m) ) for a single orientation m.
+// M is stored by its independent components and c holds the 
+// coefficients for which M:S(u) = sum_nt c[nt] * M[nt]
+__global__ void d_exp_M_doubledot_S(
+    cuDoubleComplex* expM,      // [M] exp(-M(r):S(u_m) )
+    const cuDoubleComplex* MW,  // [M*Ntens] tensor field M
+    const double* c,            // [Nu_tot*Ntens] contraction coefficients
+    const int m,                // orientation index
+    const int Ntens,            // independent tensor components
+    const int M                 // spatial grid points
+) {
+    int ir = blockIdx.x * blockDim.x + threadIdx.x;
+    if (ir >= M) return;
+
+    double re = 0.0, im = 0.0;
+    for ( int nt=0 ; nt<Ntens ; nt++ ) {
+        double cn = c[m*Ntens + nt];
+        re += cn * MW[nt*M + ir].x;
+        im += cn * MW[nt*M + ir].y;
+    }
+
+    // exp(-(a + ib)) = exp(-a) * ( cos(b) - i sin(b) )
+    double exp_temp = exp(-re);
+    double cs, sn;
+    sincos(im, &sn, &cs);
+    expM[ir].x =  exp_temp * cs;
+    expM[ir].y = -exp_temp * sn;
+}// d_exp_M_doubledot_S
+
+__global__ void d_Ntot_phase_shifts(
+    cuDoubleComplex* d_Rku,         // [M] output after phase shift
+    const cuDoubleComplex* d_Nku,   // [M] input field
+    const cuDoubleComplex* psiX,    // [Nx*Nu_tot] x-phase shift
+    const cuDoubleComplex* psiY,    // [Ny*Nu_tot] y-phase shift
+    const cuDoubleComplex* psiZ,    // [Nz*Nu_tot] z-phase shift
+    const int* site_mask,           // [Ntot] 1 for the sites to include in the sum
+    const int m,                    // angle index \in [0, Nu_tot)
+    const int Nu_tot,               // Number of possible angles
+    const int Ntot,                 // Sites per LC
+    const int dim, 
+    const int* Nx,
+    const int M
+) {
+
+    int ir = blockIdx.x * blockDim.x + threadIdx.x;
+    if (ir >= M) return;
+
+    cuDoubleComplex Nin = d_Nku[ir];
+    const int mid = int(Ntot/2);
+
+    // Site s sits at r_c + (s-mid)*b*u, so its density is the center
+    // distribution translated by +(s-mid)*b*u, which is psi^(s-mid) in k-space.
+    // Sum of these shifts over the masked sites:
+    cuDoubleComplex shift_sum;
+    shift_sum.x = ( site_mask[mid] ? 1.0 : 0.0 );
+    shift_sum.y = 0.0;
+
+    if ( Ntot > 1 ) {
+        // Figure out indices in [0, Nx), [0, Ny) etc
+        int nn[3];
+        d_unstack(ir, nn, Nx, dim);
+
+        // Construct total phase shift psi
+        cuDoubleComplex psi = cuCmul( psiX[nn[0]*Nu_tot + m], psiY[nn[1]*Nu_tot + m] );
+
+        // if 3D, build in z phase shift
+        if ( dim == 3 ) {
+            psi = cuCmul( psi, psiZ[nn[2]*Nu_tot + m] );
+        }
+
+        // |psi| = 1 except at a zeroed Nyquist mode, where the inverse
+        // is also taken as zero
+        cuDoubleComplex psi_inv = cuConj(psi);
+        double mag2 = psi.x*psi.x + psi.y*psi.y;
+        if ( mag2 > 0.0 ) {
+            psi_inv.x /= mag2;
+            psi_inv.y /= mag2;
+        }
+
+        cuDoubleComplex psi_p = psi, psi_m = psi_inv;
+        for ( int p=1 ; p<=mid ; p++ ) {
+            if ( site_mask[mid + p] ) shift_sum = cuCadd( shift_sum, psi_p );
+            if ( site_mask[mid - p] ) shift_sum = cuCadd( shift_sum, psi_m );
+            psi_p = cuCmul( psi_p, psi );
+            psi_m = cuCmul( psi_m, psi_inv );
+        }
+    }
+
+    // Output is overwritten, not accumulated
+    d_Rku[ir] = cuCmul( Nin, shift_sum );
+
+} // d_Ntot_phase_shifts
+
+__global__ void d_multiply_phase_shift(
+    cuDoubleComplex* d_out,         // [M] output after phase shift
+    const cuDoubleComplex* d_in,    // [M] input field
+    const cuDoubleComplex* psiX,    // [Nx*Nu_tot] x-phase shift
+    const cuDoubleComplex* psiY,    // [Ny*Nu_tot] y-phase shift
+    const cuDoubleComplex* psiZ,    // [Nz*Nu_tot] z-phase shift
+    const int m,                    // angle index \in [0, Nu_tot)
+    const int Nu_tot,               // Number of possible angles
+    const int power,
+    const int dim,
+    const int* Nx,
+    const int M
+) {
+
+    int ir = blockIdx.x * blockDim.x + threadIdx.x;
+    if (ir >= M) return;
+
+
+    // Figure out indices in [0, Nx), [0, Ny) etc
+    int nn[3], ix, iy, iz;
+    d_unstack(ir, nn, Nx, dim);
+    ix = nn[0];
+    iy = nn[1];
+    cuDoubleComplex psi;
+    
+    if ( power != 0 ) {
+        // Extract specific psi_x, psi_y components
+        cuDoubleComplex px = psiX[ix*Nu_tot + m];
+        cuDoubleComplex py = psiY[iy*Nu_tot + m];
+
+        // Construct total phase shift psi
+
+        psi = cuCmul( px, py) ;
+
+        // if 3D, build in z phase shift
+        if ( dim == 3 ) {
+            iz = nn[2];
+            cuDoubleComplex pz = psiZ[iz*Nu_tot + m];
+            psi = cuCmul(psi, pz);
+        }
+
+        // Negative powers: invert psi. |psi| = 1 except at a zeroed
+        // Nyquist mode, where the inverse is also taken as zero.
+        if ( power < 0 ) {
+            double mag2 = psi.x*psi.x + psi.y*psi.y;
+            psi = cuConj(psi);
+            if ( mag2 > 0.0 ) {
+                psi.x /= mag2;
+                psi.y /= mag2;
+            }
+        }
+
+        // psi^|power|
+        const cuDoubleComplex base = psi;
+        for ( int p=1 ; p<abs(power) ; p++ ) {
+            psi = cuCmul(psi, base);
+        }
+    }
+
+    // power = 0
+    else {
+        psi.x = 1.0;
+        psi.y = 0.0;
+    }
+
+    // out
+    d_out[ir] = cuCmul( d_in[ir] , psi );
+    
+} // d_multiply_phase_shift
+
+
+// d_out(r) = sum_u wts[u] * d_in(r,u)
+__global__ void d_integrate_u(
+    cuDoubleComplex* d_out,         // [M] after integrating orientations
+    const cuDoubleComplex* d_in,    // [M*Nu_tot] input with r, u dependence
+    const double* wts,              // [Nu_tot] orientation quadrature weights
+    const int Nu_tot,               // Total u grid points
+    const int M                     // Total spatial points
+) {
+
+    int ir = blockIdx.x * blockDim.x + threadIdx.x;
+    if (ir >= M) return;
+
+    cuDoubleComplex rsum;
+    rsum.x = rsum.y = 0.0;
+    for (int iu = 0; iu < Nu_tot; iu++) {
+        rsum.x += wts[iu] * d_in[iu * M + ir].x;
+        rsum.y += wts[iu] * d_in[iu * M + ir].y;
+    }
+    
+    d_out[ir] = rsum;
+}
+
+
+// Accumulates one orientation's contribution to the orientation tensor,
+// S_out(r) += d_u * S(u_m) * f(r, u_m)
+// for each of the Ntens independent tensor components.
+__global__ void d_accumulate_S(
+    cuDoubleComplex* S_out,         // [Ntens*M] accumulated tensor components
+    const cuDoubleComplex* f,       // [M] distribution at orientation m
+    const double* S,                // [Nu_tot*Ntens] S(u) = uu - I/d
+    const int m,                    // orientation index
+    const int Ntens,                // independent tensor components
+    const double d_u,               // orientation quadrature weight
+    const int M                     // Total spatial points
+) {
+
+    int ir = blockIdx.x * blockDim.x + threadIdx.x;
+    if (ir >= M) return;
+
+    for ( int nt=0 ; nt<Ntens ; nt++ ) {
+        double wt = d_u * S[m*Ntens + nt];
+        S_out[nt*M + ir].x += wt * f[ir].x;
+        S_out[nt*M + ir].y += wt * f[ir].y;
+    }
+}
+
 
 // Used for ramping/changing interaction potentials during a simulation
 __global__ void d_scale_potentials_by_scalar(
